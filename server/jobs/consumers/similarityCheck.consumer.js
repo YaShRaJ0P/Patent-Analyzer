@@ -4,7 +4,7 @@ import { SimilaritySnapshot } from '../../models/similaritySnapshot.model.js';
 import { findSimilarCandidates } from '../../services/vector/similaritySearch.service.js';
 import { runAgenticComparison } from '../../services/ai/analysisAgent.service.js';
 import { generateRationale } from '../../services/ai/rationaleGenerator.service.js';
-import { ACTIVE_EMBEDDING } from '../../config/embeddingConfig.js';
+import { ACTIVE_EMBEDDING } from '../../utils/embeddingConfig.js';
 import { logAnalysisMetrics } from '../../services/utils/observability.service.js';
 
 /* =====================================================
@@ -14,6 +14,8 @@ import { logAnalysisMetrics } from '../../services/utils/observability.service.j
 export async function handleSimilarityCheck(job) {
     const startTime = Date.now();
     const { ipId } = job;
+
+    console.log(`Similarity Check for JOB : ${JSON.stringify(job)}`)
 
     const targetIP = await IP.findById(ipId);
     if (!targetIP) {
@@ -55,9 +57,7 @@ export async function handleSimilarityCheck(job) {
         ========================= */
 
         for (const candidate of topCandidates) {
-            const candidateIP = await IP.findById(candidate.ipId, {
-                'ingestion.version': 1
-            });
+            const candidateIP = await IP.findById(candidate.ipId);
 
             if (!candidateIP) continue;
 
@@ -65,7 +65,7 @@ export async function handleSimilarityCheck(job) {
 
             try {
                 agentResult = await runAgenticComparison(
-                    targetContext,
+                    ipId,
                     candidate.ipId
                 );
             } catch {
@@ -203,6 +203,8 @@ async function enrichMatchesWithRationale(targetIP, matches = [], candidateIP) {
 
                 if (candidateClaim) {
                     rationale = await generateRationale(
+                        targetIP._id,
+                        candidateIP._id,
                         sourceText,                     // TARGET claim
                         candidateClaim.expandedText     // CANDIDATE claim
                     );
@@ -210,6 +212,8 @@ async function enrichMatchesWithRationale(targetIP, matches = [], candidateIP) {
             } else {
                 // Optional supporting rationale
                 rationale = await generateRationale(
+                    targetIP._id,
+                    candidateIP._id,
                     sourceText,
                     match.content
                 );

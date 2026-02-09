@@ -1,4 +1,5 @@
 import express from 'express';
+import multer from 'multer';
 import userRoutes from './routes/user.route.js';
 import adminRoutes from './routes/admin.route.js';
 import { authMiddleware } from './middlewares/auth.middleware.js';
@@ -77,6 +78,7 @@ app.use('/api/user', authMiddleware, userRoutes);
 app.use('/api/ip-attorney', authMiddleware, ipAttorneyRoutes);
 
 app.use('/api/admin', authMiddleware, adminMiddleware, adminRoutes); // Admin middleware applied in route file
+app.use('/api/analysis', analysisRoutes);
 
 
 app.listen(config.PORT, () => {

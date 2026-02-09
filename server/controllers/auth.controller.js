@@ -4,7 +4,6 @@ import { generateTokens } from "../utils/generateTokens.js";
 
 export const googleCallback = (req, res) => {
     try {
-
         console.log("[DEBUG] Google Callback Started : ", req.user);
         const user = req.user;
         if (!user) {

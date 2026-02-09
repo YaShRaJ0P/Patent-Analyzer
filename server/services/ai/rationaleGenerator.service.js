@@ -1,156 +1,86 @@
-import { createAgent, providerStrategy, tool } from "langchain";
+import { providerStrategy } from "langchain";
+import { ChatGroq } from "@langchain/groq";
 import { z } from "zod";
-import IP from "../../models/ip.model.js";
+import { getIpDetailsTool } from "./utils/aiTools.js";
 
 /* =====================================================
-   STRUCTURED ADVISORY OUTPUT (SNAPSHOT-ALIGNED)
+   RATIONALE SCHEMA (STRUCTURED OUTPUT)
 ===================================================== */
 
-export const AdvisoryAnalysisSchema = z.object({
-    suggestedConflict: z.boolean(),
-
-    confidence: z.number().min(0).max(1),
-
-    claimAnalysis: z.array(
-        z.object({
-            targetClaim: z.number(),
-            sourceClaims: z.array(z.number()),
-            matchType: z.enum(["SINGLE", "COMBINED"]),
-            rationale: z.string()
-        })
-    ),
-
-    diagramSupport: z.object({
-        used: z.boolean(),
-        explanation: z.string().optional()
-    }),
-
-    reasoning: z.string()
+export const RationaleSchema = z.object({
+    similarityScore: z.number().min(0).max(1),
+    isConflict: z.boolean(),
+    rationale: z.string(),
+    keySimilarities: z.array(z.string()),
+    keyDifferences: z.array(z.string())
 });
 
-/* =====================================================
-   TOOL: FETCH CANDIDATE CLAIMS ONLY
-===================================================== */
+const model = new ChatGroq({
+    apiKey: process.env.GROQ_API_KEY,
+    modelName: "llama-3.3-70b-versatile",
+    temperature: 0,
+    responseFormat: providerStrategy(RationaleSchema),
+    tools: [getIpDetailsTool],
+});
 
-const getCandidateClaimsTool = tool(
-    async ({ ipId }) => {
-        const ip = await IP.findById(ipId);
-        if (!ip) {
-            return { error: "Candidate IP not found" };
+/**
+ * Generates technical rationale for a pairwise claim comparison.
+ * Uses tools to fetch full patent context if needed.
+ */
+export async function generateRationale(sourceIpId, targetIpId, sourceText, targetText) {
+    try {
+        let currentMessages = [
+            {
+                role: "system",
+                content: `
+You are a patent analysis expert. Compare two claim snippets and provide a detailed technical rationale.
+- High similarity (0.8+) implies near-identical technical implementation.
+- Low similarity (<0.4) implies distinct technical fields or methods.
+
+If you need more context (e.g., surrounding claims or diagrams), use 'get_ip_details' for 
+Source ID: ${sourceIpId} or Target ID: ${targetIpId}.
+`
+            },
+            {
+                role: "user",
+                content: `
+SOURCE CLAIM Snippet:
+${sourceText}
+
+TARGET CLAIM Snippet:
+${targetText}
+
+Compare them and return structured rationale.
+`
+            }
+        ];
+
+        let response = await model.invoke(currentMessages);
+
+        // Tool-calling loop
+        if (response.tool_calls && response.tool_calls.length > 0) {
+            const toolResults = [];
+            for (const toolCall of response.tool_calls) {
+                const output = await getIpDetailsTool.invoke(toolCall.args);
+                toolResults.push({
+                    role: "tool",
+                    content: JSON.stringify(output),
+                    tool_call_id: toolCall.id
+                });
+            }
+            // Final structured response
+            response = await model.invoke([...currentMessages, response, ...toolResults]);
         }
 
-        return {
-            title: ip.title,
-            claims: (ip.ingestion?.structured?.claims || []).map(c => ({
-                claimNo: c.claimNo,
-                text: c.expandedText
-            }))
-        };
-    },
-    {
-        name: "get_candidate_claims",
-        description: "Fetch expanded claims of a candidate patent for claim-to-claim comparison",
-        schema: z.object({ ipId: z.string() })
-    }
-);
-
-const tools = [getCandidateClaimsTool];
-
-/* =====================================================
-   SYSTEM PROMPT (FINAL, LOCKED)
-===================================================== */
-
-const SYSTEM_PROMPT = `
-You are an AI assistant supporting a human patent examiner.
-
-STRICT RULES:
-- You are NOT a legal authority.
-- You provide ADVISORY analysis only.
-- Focus STRICTLY on CLAIM-TO-CLAIM comparison.
-- Ignore descriptions unless required for clarification.
-- Ignore diagrams unless explicitly relevant.
-
-ANTICIPATION STANDARD:
-- A claim is anticipated ONLY if all essential elements are present.
-- Partial overlap does NOT count.
-
-CONFIDENCE CALIBRATION:
-- If uncertain, confidence MUST be below 0.6.
-- Use confidence above 0.7 ONLY if anticipation is clear.
-
-OUTPUT REQUIREMENTS:
-- Output structured data ONLY.
-- Every anticipated claim MUST include:
-  - targetClaim
-  - sourceClaims
-  - matchType
-  - rationale
-- Be concise, technical, and factual.
-`;
-
-/* =====================================================
-   MAIN COMPARISON FUNCTION
-===================================================== */
-
-export async function runAgenticComparison(targetContext, candidateIpId) {
-    try {
-        const agent = createAgent({
-            model: "groq:llama-3.3-70b-versatile",
-            tools,
-            responseFormat: providerStrategy(AdvisoryAnalysisSchema),
-            temperature: 0
-        });
-
-        const result = await agent.invoke({
-            messages: [
-                { role: "system", content: SYSTEM_PROMPT },
-                {
-                    role: "user",
-                    content: `
-TARGET PATENT CLAIMS:
-${JSON.stringify(targetContext.expandedClaims)}
-
-CANDIDATE PATENT ID:
-${candidateIpId}
-
-Analyze whether any TARGET claim is anticipated by the CANDIDATE.
-Provide claim-level structured analysis.
-`
-                }
-            ]
-        });
-
-        const advisory = result.structuredResponse;
-
-        /* =====================================================
-           POST-VALIDATION (HALLUCINATION SAFETY)
-        ===================================================== */
-
-        const validTargetClaims = new Set(
-            targetContext.expandedClaims.map(c => c.claimNo)
-        );
-
-        const sanitizedClaimAnalysis = advisory.claimAnalysis.filter(
-            ca => validTargetClaims.has(ca.targetClaim)
-        );
-
-        return {
-            suggestedConflict: advisory.suggestedConflict,
-            confidence: advisory.confidence,
-            claimAnalysis: sanitizedClaimAnalysis,
-            diagramSupport: advisory.diagramSupport,
-            reasoning: advisory.reasoning
-        };
-
+        return response.structuredResponse;
     } catch (error) {
-        console.error("[AGENTIC ANALYSIS FAILED]", error.message);
-
+        console.error("[RATIONALE FAILED]", error.message);
         return {
-            suggestedConflict: false,
-            confidence: 0,
-            claimAnalysis: [],
-            diagramSupport: { used: false },
-            reasoning: "Advisory analysis failed or was inconclusive."
+            similarityScore: 0,
+            isConflict: false,
+            rationale: "Rationale generation failed during agentic loop.",
+            keySimilarities: [],
+            keyDifferences: []
         };
     }
 }

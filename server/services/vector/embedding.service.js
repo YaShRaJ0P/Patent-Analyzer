@@ -22,12 +22,22 @@ export async function generateEmbedding(text) {
 
     const cleanText = normalize(text);
 
-    const response = await openRouter.embeddings.generate({
-        model: MODEL,
-        input: cleanText,
-    });
+    try {
+        const response = await openRouter.embeddings.generate({
+            model: MODEL,
+            input: cleanText,
+        });
 
-    return response.data[0].embedding;
+        if (!response?.data?.[0]?.embedding) {
+            console.error('[EMBEDDING ERROR] Unexpected response structure:', JSON.stringify(response));
+            return null;
+        }
+
+        return response.data[0].embedding;
+    } catch (error) {
+        console.error('[EMBEDDING FAILED] OpenRouter Error:', error.message);
+        return null;
+    }
 }
 
 export async function generateBatchEmbeddings(texts) {
@@ -35,10 +45,20 @@ export async function generateBatchEmbeddings(texts) {
 
     const cleanTexts = texts.map(normalize);
 
-    const response = await openRouter.embeddings.generate({
-        model: MODEL,
-        input: cleanTexts,
-    });
+    try {
+        const response = await openRouter.embeddings.generate({
+            model: MODEL,
+            input: cleanTexts,
+        });
 
-    return response.data.map(item => item.embedding);
+        if (!response?.data) {
+            console.error('[EMBEDDING ERROR] Unexpected batch response structure:', JSON.stringify(response));
+            return [];
+        }
+
+        return response.data.map(item => item.embedding);
+    } catch (error) {
+        console.error('[EMBEDDING FAILED] OpenRouter Batch Error:', error.message);
+        return [];
+    }
 }

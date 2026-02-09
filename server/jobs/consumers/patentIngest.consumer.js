@@ -12,7 +12,6 @@ import {
     chunkDescription
 } from '../../services/claims/claimProcessor.js';
 
-import { extractCitations } from '../../services/extraction/citationExtractor.service.js';
 import { analyzeDiagram } from '../../services/ai/diagramIntelligence.service.js';
 import {
     storeVector,
@@ -52,6 +51,7 @@ export async function handlePatentIngest(job) {
 
         await updateIngestionStatus(ipId, 'INGESTING');
 
+        //!Later think is it necessary or not
         const ipcClass =
             ip.ipc?.source === 'AI' && ip.ipc.confidence < 0.6
                 ? null
@@ -83,14 +83,12 @@ export async function handlePatentIngest(job) {
         const descriptionText = descBuf ? await extractText(descBuf) : '';
         const diagramImages = diagramBuf ? await extractImages(diagramBuf) : [];
 
-        const citations = extractCitations(`${claimsText} ${descriptionText}`);
 
         await addRawContent(ipId, {
             abstractText,
             claimsText,
             descriptionText,
             diagramImages,
-            citations
         });
 
         await updateIngestionStatus(ipId, 'RAW_EXTRACTED');

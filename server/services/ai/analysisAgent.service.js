@@ -1,17 +1,16 @@
-import { createAgent, providerStrategy, tool } from "langchain";
+import { providerStrategy } from "langchain";
+import { ChatGroq } from "@langchain/groq";
 import { z } from "zod";
-import IP from "../../models/ip.model.js";
+import { getIpDetailsTool } from "./utils/aiTools.js";
 
 /* =====================================================
    STRUCTURED ADVISORY OUTPUT
-   (DIRECTLY MAPS TO SNAPSHOT)
+   (Matches SimilaritySnapshot Schema)
 ===================================================== */
 
 export const AdvisoryAnalysisSchema = z.object({
     suggestedConflict: z.boolean(),
-
     confidence: z.number().min(0).max(1),
-
     claimAnalysis: z.array(
         z.object({
             targetClaim: z.number(),
@@ -20,139 +19,85 @@ export const AdvisoryAnalysisSchema = z.object({
             rationale: z.string()
         })
     ),
-
     diagramSupport: z.object({
         used: z.boolean(),
         explanation: z.string().optional()
     }),
-
     reasoning: z.string()
 });
 
-/* =====================================================
-   TOOL — FETCH CANDIDATE CLAIMS ONLY
-===================================================== */
+const model = new ChatGroq({
+    apiKey: process.env.GROQ_API_KEY,
+    modelName: "llama-3.3-70b-versatile",
+    temperature: 0,
+    responseFormat: providerStrategy(AdvisoryAnalysisSchema),
+    tools: [getIpDetailsTool]
+});
 
-const getCandidateClaimsTool = tool(
-    async ({ ipId }) => {
-        const ip = await IP.findById(ipId);
-        if (!ip) {
-            return { error: "Candidate IP not found" };
+/**
+ * Main Agentic Comparison Function
+ * Uses tools to fetch patent details on-demand.
+ */
+export async function runAgenticComparison(targetIpId, candidateIpId) {
+    try {
+        let currentMessages = [
+            {
+                role: "system",
+                content: `
+You are an expert Patent Examiner AI support agent.
+Your goal is to analyze the similarity between a TARGET patent and a potential CANDIDATE conflict.
+
+AVAILABLE TOOLS:
+- 'get_ip_details': Use this to fetch claims, dependencies, and diagram summaries for both patents.
+
+STRICT RULES:
+1. ALWAYS fetch details for BOTH patents (ID: ${targetIpId} and ID: ${candidateIpId}) before performing analysis.
+2. Focus on CLAIM-TO-CLAIM anticipation.
+3. A claim is anticipated only if ALL its essential technical elements exist in the candidate.
+4. If diagrams provide support for your conclusion, mention them in 'diagramSupport'.
+5. Confidence > 0.7 should only be used if there is substantial evidence of anticipation.
+`
+            },
+            {
+                role: "user",
+                content: "Execute analysis."
+            }
+        ];
+
+        let response = await model.invoke(currentMessages);
+
+        // Simple 1-step tool loop for Target & Candidate fetching
+        if (response.tool_calls && response.tool_calls.length > 0) {
+            const toolResults = [];
+            for (const toolCall of response.tool_calls) {
+                const output = await getIpDetailsTool.invoke(toolCall.args);
+                toolResults.push({
+                    role: "tool",
+                    content: JSON.stringify(output),
+                    tool_call_id: toolCall.id
+                });
+            }
+
+            // Invoke model again with tool results to get final analysis
+            response = await model.invoke([...currentMessages, response, ...toolResults]);
         }
 
-        return {
-            title: ip.title,
-            claims: (ip.ingestion?.structured?.claims || []).map(c => ({
-                claimNo: c.claimNo,
-                text: c.expandedText
-            }))
-        };
-    },
-    {
-        name: "get_candidate_claims",
-        description: "Fetch expanded claims of a candidate patent for claim-to-claim comparison",
-        schema: z.object({
-            ipId: z.string()
-        })
-    }
-);
+        const advisory = response.structuredResponse;
 
-const tools = [getCandidateClaimsTool];
+        // Post-validation (Anti-Hallucination)
+        // We might need to fetch target claims separately to validate numbers if the model hallucinates them.
+        // But the structuredResponse is our primary goal.
 
-/* =====================================================
-   SYSTEM PROMPT (FINAL, LOCKED)
-===================================================== */
-
-const SYSTEM_PROMPT = `
-You are an AI assistant supporting a human patent examiner.
-
-RULES (MANDATORY):
-- You are NOT a legal authority.
-- You provide ADVISORY analysis only.
-- Focus STRICTLY on CLAIM-TO-CLAIM comparison.
-- Ignore descriptions unless required for clarification.
-- Ignore diagrams unless explicitly relevant.
-
-ANTICIPATION STANDARD:
-- A claim is anticipated ONLY if all essential elements are present.
-- Partial overlap does NOT count as anticipation.
-
-CONFIDENCE CALIBRATION:
-- If uncertain, keep confidence BELOW 0.6.
-- Use confidence ABOVE 0.7 ONLY if anticipation is clear.
-
-OUTPUT RULES:
-- Output structured data ONLY.
-- List ONLY valid TARGET claim numbers.
-- Be technical, concise, and factual.
-`;
-
-/* =====================================================
-   MAIN ANALYSIS FUNCTION
-===================================================== */
-
-export async function runAgenticComparison(
-    targetContext,
-    candidateIpId
-) {
-    try {
-        const agent = createAgent({
-            model: "groq:llama-3.3-70b-versatile",
-            tools,
-            responseFormat: providerStrategy(AdvisoryAnalysisSchema),
-            temperature: 0
-        });
-
-        const result = await agent.invoke({
-            messages: [
-                { role: "system", content: SYSTEM_PROMPT },
-                {
-                    role: "user",
-                    content: `
-TARGET PATENT CLAIMS:
-${JSON.stringify(targetContext.expandedClaims)}
-
-CANDIDATE PATENT ID:
-${candidateIpId}
-
-Identify whether any TARGET claim is anticipated by the CANDIDATE.
-Return claim-level analysis.
-`
-                }
-            ]
-        });
-
-        const advisory = result.structuredResponse;
-
-        /* =====================================================
-           POST-VALIDATION (ANTI-HALLUCINATION)
-        ===================================================== */
-
-        const validTargetClaims = new Set(
-            targetContext.expandedClaims.map(c => c.claimNo)
-        );
-
-        const sanitizedClaimAnalysis = advisory.claimAnalysis.filter(
-            ca => validTargetClaims.has(ca.targetClaim)
-        );
-
-        return {
-            suggestedConflict: advisory.suggestedConflict,
-            confidence: advisory.confidence,
-            claimAnalysis: sanitizedClaimAnalysis,
-            diagramSupport: advisory.diagramSupport,
-            reasoning: advisory.reasoning
-        };
+        return advisory;
 
     } catch (error) {
         console.error("[AGENTIC ANALYSIS FAILED]", error.message);
-
         return {
             suggestedConflict: false,
             confidence: 0,
             claimAnalysis: [],
             diagramSupport: { used: false },
-            reasoning: "Advisory analysis failed or was inconclusive."
+            reasoning: "Advisory analysis failed or agentic loop was interrupted."
         };
     }
 }

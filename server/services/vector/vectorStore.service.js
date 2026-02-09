@@ -44,8 +44,7 @@ export function buildPayload({
 export async function storeVector(text, payload, collectionType) {
     if (!text || !collectionType) return;
 
-    const embedding = await generateEmbedding(text);
-    const vector = embedding?.data?.[0]?.embedding;
+    const vector = await generateEmbedding(text);
 
     if (!vector) {
         throw new Error('Embedding generation failed');

@@ -204,11 +204,11 @@ export const runAnalysis = async (req, res) => {
             return res.status(404).json({ success: false, message: 'IP not found.' });
         }
 
-        if (['QUEUED', 'INGESTING', 'RAW_EXTRACTED'].includes(ip.ingestionStatus)) {
+        if (['QUEUED', 'INGESTING', 'RAW_EXTRACTED'].includes(ip.ingestion?.status)) {
             return res.status(400).json({ success: false, message: 'Ingestion is still in progress.' });
         }
 
-        if (ip.ingestionStatus === 'PENDING') {
+        if (ip.ingestion?.status === 'PENDING') {
             return res.status(400).json({ success: false, message: 'IP has not been ingested yet. Please wait for ingestion.' });
         }
 

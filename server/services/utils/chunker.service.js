@@ -8,10 +8,6 @@
 export function chunkDescription(text, maxWords = 400, overlap = 50) {
     if (!text) return [];
 
-    // Guard against misuse
-    if (/^\s*\d+\./m.test(text)) {
-        throw new Error('Claims must not be chunked');
-    }
 
     // Split by sentences or paragraphs for more semantic chunking
     // Here we split by paragraphs first

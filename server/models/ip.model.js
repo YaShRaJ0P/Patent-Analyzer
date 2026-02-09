@@ -16,12 +16,13 @@ const ipSchema = new mongoose.Schema({
         required: true,
     },
 
+    //! Later can be removed
     ipc: {
         class: String,          // e.g. "G06F"
         source: {
             type: String,
             enum: ['APPLICANT', 'EXAMINER', 'AI'],
-            required: true
+            default: 'APPLICANT'
         },
         confidence: {
             type: Number,
@@ -82,8 +83,8 @@ const ipSchema = new mongoose.Schema({
        AI INGESTION PIPELINE
     ========================= */
 
+    //Store all information during ingestion
     ingestion: {
-
         status: {
             type: String,
             enum: [
@@ -111,16 +112,6 @@ const ipSchema = new mongoose.Schema({
                 page: Number,
                 secure_url: String
             }],
-            citations: [{
-                type: {
-                    type: String,
-                    enum: ['US', 'EP', 'WO', 'IN']
-                },
-                number: String,
-                raw: String,
-                url: String
-            }]
-
         },
 
         /* ---------- STRUCTURED DATA ---------- */
@@ -184,8 +175,49 @@ const ipSchema = new mongoose.Schema({
         network: String,
         documentHash: String,
         timestamp: Date
-    }
+    },
+
+    /* ---------- CHATS / COMMUNICATION ---------- */
+
+    chats: [{
+        user: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'User'
+        },
+        message: String,
+        type: {
+            type: String,
+            enum: ['FER', 'response']
+        },
+        documents: [{
+            public_id: String,
+            secure_url: String,
+            name: String
+        }],
+        timestamp: { type: Date, default: Date.now }
+    }]
 
 }, { timestamps: true });
 
-export default mongoose.model('IP', ipSchema);
+const IP = mongoose.model('IP', ipSchema);
+
+export const getIP = async (id) => {
+    return await IP.findById(id);
+};
+
+export const updateIngestionStatus = async (id, status) => {
+    return await IP.findByIdAndUpdate(id, { 'ingestion.status': status }, { new: true });
+};
+
+export const addRawContent = async (id, rawContent) => {
+    return await IP.findByIdAndUpdate(id, {
+        'ingestion.raw': rawContent,
+        'ingestion.status': 'RAW_EXTRACTED'
+    }, { new: true });
+};
+
+export const incrementIngestionVersion = async (id) => {
+    return await IP.findByIdAndUpdate(id, { $inc: { 'ingestion.version': 1 } }, { new: true });
+};
+
+export default IP;

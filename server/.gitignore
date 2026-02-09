@@ -4,3 +4,5 @@ logs
 out.log
 test_auth_flow.js
 test.js
+.gitignore
+*.txt

@@ -1,5 +1,5 @@
 import qdrantClient, { COLLECTIONS } from '../../utils/qdrantClient.js';
-import { ACTIVE_EMBEDDING } from '../../config/embeddingConfig.js';
+import { ACTIVE_EMBEDDING } from '../../utils/embeddingConfig.js';
 
 /* =========================
    CONFIG
